@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Carros & Motos – Imagens e Vídeos</title>
+  <meta name="description" content="Galeria de imagens e vídeos de carros e motos usando a API do Pixabay. HTML + CSS + JS puro." />
+    <link rel="stylesheet" href="styles.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <div class="brand">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 13c0-3 2-5 5-5h8c3 0 5 2 5 5v2a2 2 0 0 1-2 2h-2l-2 3h-6l-2-3H5a2 2 0 0 1-2-2v-2Z" stroke="#9ec1ff" stroke-width="1.5"/><circle cx="8" cy="15" r="2" stroke="#9ec1ff" stroke-width="1.5"/><circle cx="16" cy="15" r="2" stroke="#9ec1ff" stroke-width="1.5"/></svg>
+        <b>Carros & Motos</b>
+        <span class="tag">Pixabay API (client-side)</span>
+      </div>
+
+      <div class="toolbar">
+        <input id="search" class="input" placeholder="Buscar (ex.: BMW M3, Ducati, muscle car, superbike)" />
+        <select id="mediaType">
+          <option value="images" selected>Imagens</option>
+          <option value="videos">Vídeos</option>
+        </select>
+        <select id="category">
+          <option value="">Todas</option>
+          <option value="car">Carros</option>
+          <option value="motorcycle">Motos</option>
+          <option value="supercar">Supercarros</option>
+          <option value="offroad">Off-road</option>
+        </select>
+        <button id="btnSearch" class="btn">Buscar</button>
+      </div>
+      <div class="toolbar" style="grid-template-columns: 1fr auto auto;">
+        <input id="apiKey" class="input" placeholder="Cole sua API KEY do Pixabay aqui" />
+        <button id="saveKey" class="btn success">Salvar chave</button>
+        <button id="clearKey" class="btn secondary">Limpar</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section id="results" class="grid" aria-live="polite"></section>
+    <section id="loading" class="loader" hidden></section>
+    <section id="empty" class="empty" hidden>Nenhum resultado. Tente palavras como <b>car</b>, <b>motorcycle</b>, <b>supercar</b>…</section>
+    <section id="error" class="error" hidden>Erro ao buscar. Verifique sua API Key e tente novamente.</section>
+    <div class="footer-actions">
+      <button id="loadMore" class="btn" hidden>Carregar mais</button>
+    </div>
+  </main>
+
+  <dialog id="viewer">
+    <div class="modal-header">
+      <div class="row" style="gap:8px">
+        <span id="viewerType" class="badge">Imagem</span>
+        <span id="viewerAuthor" class="badge">Autor: –</span>
+      </div>
+      <button id="closeViewer" class="btn secondary">Fechar</button>
+    </div>
+    <div class="modal-body">
+      <div id="viewerContent"></div>
+      <div class="row" style="justify-content:space-between;margin-top:12px">
+        <a id="viewerDownload" href="#" download>Baixar arquivo</a>
+        <a id="viewerSource" href="#" target="_blank" rel="noopener">Ver na Pixabay</a>
+      </div>
+    </div>
+  </dialog>
+
+  <script>
+    const els = {
+      search: document.getElementById('search'),
+      mediaType: document.getElementById('mediaType'),
+      category: document.getElementById('category'),
+      btnSearch: document.getElementById('btnSearch'),
+      results: document.getElementById('results'),
+      loader: document.getElementById('loading'),
+      empty: document.getElementById('empty'),
+      error: document.getElementById('error'),
+      loadMore: document.getElementById('loadMore'),
+      apiKeyInput: document.getElementById('apiKey'),
+      saveKey: document.getElementById('saveKey'),
+      clearKey: document.getElementById('clearKey'),
+      viewer: document.getElementById('viewer'),
+      viewerType: document.getElementById('viewerType'),
+      viewerAuthor: document.getElementById('viewerAuthor'),
+      viewerContent: document.getElementById('viewerContent'),
+      viewerDownload: document.getElementById('viewerDownload'),
+      viewerSource: document.getElementById('viewerSource'),
+      closeViewer: document.getElementById('closeViewer'),
+    };
+
+    // Persistência de API Key (localStorage)
+    const KEY_STORAGE = '51982099-a9815003d9ef9b209a83e505c';
+    function getKey(){ return localStorage.getItem(KEY_STORAGE) || ''; }
+    function setKey(v){ localStorage.setItem(KEY_STORAGE, v); }
+    function clearKey(){ localStorage.removeItem(KEY_STORAGE); }
+
+    // Estado de paginação
+    const state = { page: 1, perPageImg: 24, perPageVid: 16, lastQuery: '', lastType: 'images', loading: false, totalHits: 0 };
+
+    // UI helpers
+    function show(el){ el.hidden = false }
+    function hide(el){ el.hidden = true }
+    function setLoading(on){
+      state.loading = on;
+      if(on){
+        // skeletons
+        els.loader.innerHTML = Array.from({length:8}).map(()=>'<div class="skeleton"></div>').join('');
+        show(els.loader); hide(els.empty); hide(els.error);
+      } else {
+        hide(els.loader);
+      }
+    }
+
+    function buildQuery(){
+      const base = 'https://pixabay.com/api/';
+      const baseVid = 'https://pixabay.com/api/videos/';
+      const key = getKey();
+      if(!key) throw new Error('missing-key');
+      const q = (els.search.value || '').trim();
+      const cat = els.category.value;
+      const type = els.mediaType.value; // images | videos
+      const page = state.page;
+
+      const common = `?key=${encodeURIComponent(key)}&q=${encodeURIComponent(q || cat || 'car')}&safesearch=true&lang=pt&order=popular&page=${page}`;
+      if(type==='images'){
+        return { url: base + common + `&image_type=photo&per_page=${state.perPageImg}&orientation=horizontal`, type };
+      } else {
+        return { url: baseVid + common + `&per_page=${state.perPageVid}`, type };
+      }
+    }
+
+    async function fetchData(){
+      try{
+        setLoading(true);
+        const { url, type } = buildQuery();
+        const res = await fetch(url);
+        if(!res.ok) throw new Error('http-'+res.status);
+        const data = await res.json();
+        state.totalHits = data.totalHits || 0;
+        renderResults(data.hits || [], type);
+        setLoading(false);
+        // Mostrar/ocultar botão carregar mais
+        const already = els.results.children.length;
+        if(already < state.totalHits){
+          els.loadMore.hidden = false;
+        } else {
+          els.loadMore.hidden = true;
+        }
+      } catch(err){
+        setLoading(false);
+        if(err.message === 'missing-key'){
+          els.error.textContent = 'Cole sua API Key do Pixabay e clique em "Salvar chave".';
+        } else {
+          els.error.textContent = 'Erro ao buscar: ' + err.message;
+        }
+        show(els.error);
+      }
+    }
+
+    function renderResults(items, type){
+      if(state.page === 1) els.results.innerHTML = '';
+      if(items.length === 0 && state.page === 1){ show(els.empty); return; } else hide(els.empty);
+
+      const frag = document.createDocumentFragment();
+      items.forEach(item => {
+        const card = document.createElement('article');
+        card.className = 'card';
+        if(type==='images'){
+          const img = document.createElement('img');
+          img.src = item.webformatURL;
+          img.alt = item.tags || 'Imagem de carro/moto';
+          img.loading = 'lazy';
+          img.className = 'thumb';
+          card.appendChild(img);
+
+          const chip = document.createElement('span'); chip.className='chip'; chip.textContent='IMG'; card.appendChild(chip);
+          const meta = document.createElement('div'); meta.className='meta';
+          meta.innerHTML = `<span>por ${item.user}</span><span>❤ ${item.likes ?? 0}</span>`;
+          card.appendChild(meta);
+
+          card.addEventListener('click',()=>openViewer({
+            kind:'image',
+            src:item.largeImageURL || item.webformatURL,
+            author:item.user,
+            pageURL:item.pageURL,
+            download:item.largeImageURL || item.webformatURL
+          }));
+        } else { // videos
+          // thumb
+          const pictureId = item.picture_id;
+          const thumbUrl = pictureId ? `https://i.vimeocdn.com/video/${pictureId}_640x360.jpg` : (item.userImageURL || '');
+          const img = document.createElement('img');
+          img.src = thumbUrl;
+          img.alt = (item.tags || 'Vídeo de carro/moto');
+          img.loading='lazy';
+          img.className='thumb';
+          card.appendChild(img);
+
+          const chip = document.createElement('span'); chip.className='chip'; chip.textContent='VID'; card.appendChild(chip);
+          const meta = document.createElement('div'); meta.className='meta';
+          const duration = item.duration ? (item.duration+'s') : '';
+          meta.innerHTML = `<span>por ${item.user}</span><span>${duration}</span>`;
+          card.appendChild(meta);
+
+          const best = item.videos?.medium || item.videos?.large || item.videos?.small || item.videos?.tiny;
+          const videoUrl = best?.url;
+          card.addEventListener('click',()=>openViewer({
+            kind:'video',
+            src: videoUrl,
+            author: item.user,
+            pageURL: item.pageURL,
+            download: videoUrl
+          }));
+        }
+        frag.appendChild(card);
+      });
+      els.results.appendChild(frag);
+    }
+
+    function openViewer({kind, src, author, pageURL, download}){
+      els.viewerType.textContent = kind === 'video' ? 'Vídeo' : 'Imagem';
+      els.viewerAuthor.textContent = `Autor: ${author || '—'}`;
+      els.viewerContent.innerHTML = '';
+      if(kind === 'video'){
+        const v = document.createElement('video');
+        v.src = src; v.controls = true; v.autoplay = true; v.className = 'media';
+        els.viewerContent.appendChild(v);
+      } else {
+        const i = document.createElement('img');
+        i.src = src; i.alt = 'Visualização'; i.className = 'media';
+        els.viewerContent.appendChild(i);
+      }
+      els.viewerDownload.href = download || src;
+      els.viewerSource.href = pageURL || '#';
+      els.viewer.showModal();
+    }
+
+    // Eventos
+    els.btnSearch.addEventListener('click', () => { state.page = 1; fetchData(); });
+    els.loadMore.addEventListener('click', () => { state.page++; fetchData(); });
+    els.mediaType.addEventListener('change', () => { state.page = 1; fetchData(); });
+    els.category.addEventListener('change', () => { state.page = 1; fetchData(); });
+    els.search.addEventListener('keydown', (e)=>{ if(e.key==='Enter'){ state.page=1; fetchData(); }});
+
+    // API Key controls
+    function initKey(){
+      const k = getKey();
+      els.apiKeyInput.value = k;
+    }
+    els.saveKey.addEventListener('click',()=>{ setKey(els.apiKeyInput.value.trim()); alert('Chave salva no navegador ✅'); });
+    els.clearKey.addEventListener('click',()=>{ clearKey(); els.apiKeyInput.value=''; alert('Chave removida.'); });
+
+    // Modal controls
+    els.closeViewer.addEventListener('click',()=> els.viewer.close());
+
+    // Infinite scroll (opcional)
+    const io = new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        if(entry.isIntersecting && !state.loading && !els.loadMore.hidden){
+          els.loadMore.click();
+        }
+      });
+    },{ rootMargin:'400px' });
+    io.observe(els.loadMore);
+
+    // Boot
+    initKey();
+    // Sugestão inicial
+    els.search.value = 'supercar';
+    state.page = 1;
+    fetchData();
+  </script>
+</body>
+<!--Faça buscas (ex.: BMW M3, Ducati, supercar) e alterne entre Imagens/Vídeos e categorias.-->
+<!-- 51982099-a9815003d9ef9b209a83e505c -->
+</html>
